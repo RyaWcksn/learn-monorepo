@@ -154,13 +154,16 @@ function Home() {
         </section>
 
         <section className="tile tile-stack">
-          <p className="tile-label">Built with</p>
-          <ul className="chips">
-            <li>Bun</li>
-            <li>TanStack Start</li>
-            <li>React 19</li>
-            <li>PostgreSQL</li>
-          </ul>
+          <div>
+            <p className="tile-label">Built with</p>
+            <ul className="chips chips-spaced">
+              <li>Bun</li>
+              <li>TanStack Start</li>
+              <li>React 19</li>
+              <li>PostgreSQL</li>
+            </ul>
+          </div>
+          <p className="muted small">3 apps · 1 repo · 1 runtime</p>
         </section>
 
         <section className="tile tile-since">
