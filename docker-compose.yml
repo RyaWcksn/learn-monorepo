@@ -1,9 +1,16 @@
 # Local:  docker compose up -d --build
 # Server: IMAGE_REGISTRY=ghcr.io/<owner>/<repo> IMAGE_TAG=<sha|latest> docker compose pull && docker compose up -d
+# Auto-update (WUD): IMAGE_TAG=latest + `cp wud.env.example wud.env`, then
+#   docker compose --profile wud up -d     (or COMPOSE_PROFILES=wud in .env)
 name: monorepo-example
 
 x-app: &app
   restart: unless-stopped
+  labels:
+    # Opt in to What's Up Docker; postgres and wud itself are not watched.
+    wud.watch: "true"
+    # Floating tag (:latest): detect a new image by digest, not by a new tag.
+    wud.watch.digest: "true"
   environment: &app-env
     NODE_ENV: production
     PORT: "3000"
@@ -71,5 +78,28 @@ services:
       api:
         condition: service_healthy
 
+  # What's Up Docker: polls GHCR and recreates api/web/admin when :latest changes.
+  # Only starts with the `wud` profile, since local builds have no registry to poll.
+  wud:
+    image: getwud/wud:9.10.1
+    profiles: [wud]
+    restart: unless-stopped
+    env_file: wud.env # admin login + GHCR token, see wud.env.example
+    environment:
+      WUD_WATCHER_LOCAL_WATCHBYDEFAULT: "false"
+      WUD_WATCHER_LOCAL_CRON: ${WUD_CRON:-*/5 * * * *}
+      # "docker" trigger pulls the new image and recreates the container with its
+      # current config. (The docker-compose trigger would rewrite the image line in
+      # this file, which breaks the ${IMAGE_REGISTRY}/${IMAGE_TAG} variables.)
+      WUD_TRIGGER_DOCKER_AUTOUPDATE_AUTO: "true"
+      WUD_TRIGGER_DOCKER_AUTOUPDATE_PRUNE: "true"
+      WUD_TRIGGER_DOCKER_AUTOUPDATE_ROLLBACK: "true"
+    ports:
+      - "${WUD_PORT:-3003}:3000"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - wud-store:/store
+
 volumes:
   pgdata:
+  wud-store:

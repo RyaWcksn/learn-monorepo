@@ -42,6 +42,64 @@ docker build -f apps/web/Dockerfile -t web .
 
 Healthchecks: API `GET /health` (liveness) and `GET /ready` (checks the DB); UIs `GET /healthz`.
 
+## Production on a VPS (`docker-compose.prod.yml`)
+
+Runs the published GHCR images behind an existing Caddy that lives in another compose project. **No ports are published on the host.**
+
+| Container                 | Networks                    | Reachable from                                      |
+| ------------------------- | --------------------------- | --------------------------------------------------- |
+| `learn-monorepo-postgres` | `internal`                  | API only                                            |
+| `learn-monorepo-api`      | `internal`                  | UIs only (server-side calls)                        |
+| `learn-monorepo-web`      | `internal`, `reverse-proxy` | Caddy                                               |
+| `learn-monorepo-admin`    | `internal`, `reverse-proxy` | Caddy                                               |
+| `learn-monorepo-wud`      | `reverse-proxy`             | Caddy (UI); it also uses this network to reach GHCR |
+
+`internal` is an `internal: true` network: Postgres and the API cannot reach the internet, and nothing on `reverse-proxy` can reach them. Every service and container name is prefixed with `learn-monorepo-`, so nothing collides with other projects on the shared network.
+
+```sh
+# on the VPS, in e.g. /srv/learn-monorepo
+cp .env.example .env          # set POSTGRES_PASSWORD (required)
+cp wud.env.example wud.env    # set the WUD admin password (+ GHCR token if packages are private)
+docker compose -f docker-compose.prod.yml pull
+docker compose -f docker-compose.prod.yml up -d
+```
+
+Caddyfile (in your Caddy project, which is attached to the `reverse-proxy` network):
+
+```caddy
+app.example.com {
+	reverse_proxy learn-monorepo-web:3000
+}
+
+admin.example.com {
+	reverse_proxy learn-monorepo-admin:3000
+}
+
+wud.example.com {
+	reverse_proxy learn-monorepo-wud:3000
+}
+```
+
+The admin app has no login of its own yet. Protect it in Caddy (`basic_auth`, an IP allowlist or forward auth) before exposing it.
+
+## Auto-update with What's Up Docker (WUD)
+
+In `docker-compose.prod.yml` WUD always runs. In the local `docker-compose.yml`, the optional `wud` profile runs [What's Up Docker](https://github.com/getwud/wud) 9.x. Every 5 minutes it checks GHCR for a new digest of the `:latest` tag of `api`, `web` and `admin` (Postgres is never touched). When it finds one, it pulls the image and recreates that container with the same config. If the new container fails its healthcheck, WUD rolls back, and it prunes the old image afterwards. The web UI is at http://localhost:3003.
+
+On the server:
+
+```sh
+cp wud.env.example wud.env        # set the admin password; add a GHCR token if packages are private
+cat >> .env <<'ENV'
+IMAGE_REGISTRY=ghcr.io/ryawcksn/learn-monorepo
+IMAGE_TAG=latest
+COMPOSE_PROFILES=wud
+ENV
+docker compose pull && docker compose up -d
+```
+
+WUD uses its `docker` trigger rather than its `docker-compose` trigger, because the compose trigger rewrites the `image:` lines and would break the `${IMAGE_REGISTRY}`/`${IMAGE_TAG}` variables. This is a pull-based alternative to the SSH `deploy` job, so use one or the other.
+
 ## CI/CD (`.github/workflows/ci.yml`)
 
 1. **check**: lint, typecheck, test (against a Postgres service), build.

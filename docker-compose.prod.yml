@@ -1,0 +1,117 @@
+# Production (VPS) stack: no host ports. Caddy reaches the UIs over the
+# external `reverse-proxy` network; Postgres and the API stay on a private network.
+#
+#   cp .env.example .env && cp wud.env.example wud.env   # then edit both
+#   docker compose -f docker-compose.prod.yml pull
+#   docker compose -f docker-compose.prod.yml up -d
+#
+# Caddy upstreams (container names are unique, so they are safe on a shared network):
+#   learn-monorepo-web:3000   learn-monorepo-admin:3000   learn-monorepo-wud:3000
+name: learn-monorepo
+
+x-logging: &logging
+  driver: json-file
+  options:
+    max-size: "10m"
+    max-file: "3"
+
+x-app: &app
+  restart: unless-stopped
+  logging: *logging
+  labels:
+    wud.watch: "true"
+    wud.watch.digest: "true"
+  environment: &app-env
+    NODE_ENV: production
+    PORT: "3000"
+
+services:
+  learn-monorepo-postgres:
+    image: postgres:18-alpine
+    container_name: learn-monorepo-postgres
+    restart: unless-stopped
+    logging: *logging
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?set POSTGRES_PASSWORD in .env}
+      POSTGRES_DB: ${POSTGRES_DB:-app}
+    volumes:
+      - pgdata:/var/lib/postgresql
+    networks:
+      - internal
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  learn-monorepo-api:
+    <<: *app
+    image: ${IMAGE_REGISTRY:-ghcr.io/ryawcksn/learn-monorepo}/api:${IMAGE_TAG:-latest}
+    container_name: learn-monorepo-api
+    environment:
+      <<: *app-env
+      DATABASE_URL: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD}@learn-monorepo-postgres:5432/${POSTGRES_DB:-app}
+    networks:
+      - internal # not on reverse-proxy: only the UIs call it (server-side)
+    depends_on:
+      learn-monorepo-postgres:
+        condition: service_healthy
+
+  learn-monorepo-web:
+    <<: *app
+    image: ${IMAGE_REGISTRY:-ghcr.io/ryawcksn/learn-monorepo}/web:${IMAGE_TAG:-latest}
+    container_name: learn-monorepo-web
+    environment:
+      <<: *app-env
+      API_URL: http://learn-monorepo-api:3000
+    networks:
+      - internal
+      - reverse-proxy
+    depends_on:
+      learn-monorepo-api:
+        condition: service_healthy
+
+  learn-monorepo-admin:
+    <<: *app
+    image: ${IMAGE_REGISTRY:-ghcr.io/ryawcksn/learn-monorepo}/admin:${IMAGE_TAG:-latest}
+    container_name: learn-monorepo-admin
+    environment:
+      <<: *app-env
+      API_URL: http://learn-monorepo-api:3000
+    networks:
+      - internal
+      - reverse-proxy
+    depends_on:
+      learn-monorepo-api:
+        condition: service_healthy
+
+  # What's Up Docker: auto-updates api/web/admin when a new :latest is pushed to GHCR.
+  learn-monorepo-wud:
+    image: getwud/wud:9.10.1
+    container_name: learn-monorepo-wud
+    restart: unless-stopped
+    logging: *logging
+    env_file: wud.env # admin login + GHCR token, see wud.env.example
+    environment:
+      WUD_WATCHER_LOCAL_WATCHBYDEFAULT: "false"
+      WUD_WATCHER_LOCAL_CRON: ${WUD_CRON:-*/5 * * * *}
+      WUD_TRIGGER_DOCKER_AUTOUPDATE_AUTO: "true"
+      WUD_TRIGGER_DOCKER_AUTOUPDATE_PRUNE: "true"
+      WUD_TRIGGER_DOCKER_AUTOUPDATE_ROLLBACK: "true"
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - wud-store:/store
+    networks:
+      - reverse-proxy # UI via Caddy; also gives it internet access to reach GHCR
+
+networks:
+  # No internet egress: Postgres and the API are reachable only from this stack.
+  internal:
+    internal: true
+  reverse-proxy:
+    external: true
+
+volumes:
+  pgdata:
+  wud-store:

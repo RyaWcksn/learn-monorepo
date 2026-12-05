@@ -89,7 +89,7 @@ jobs:
           cache-to: type=gha,scope=${{ matrix.app }},mode=max
 
   # Optional CD: enable by setting repository variable DEPLOY_ENABLED=true and the
-  # secrets DEPLOY_HOST, DEPLOY_USER, DEPLOY_SSH_KEY, DEPLOY_PATH (dir with docker-compose.yml + .env).
+  # secrets DEPLOY_HOST, DEPLOY_USER, DEPLOY_SSH_KEY, DEPLOY_PATH (dir with docker-compose.prod.yml, .env, wud.env).
   deploy:
     name: Deploy
     needs: docker
@@ -113,6 +113,6 @@ jobs:
             cd "${{ secrets.DEPLOY_PATH }}"
             export IMAGE_REGISTRY="$(echo "$IMAGE_REGISTRY" | tr '[:upper:]' '[:lower:]')"
             echo "$GHCR_TOKEN" | docker login ghcr.io -u "$GHCR_USER" --password-stdin
-            docker compose pull api web admin
-            docker compose up -d --no-build --remove-orphans
+            docker compose -f docker-compose.prod.yml pull
+            docker compose -f docker-compose.prod.yml up -d --remove-orphans
             docker image prune -f
