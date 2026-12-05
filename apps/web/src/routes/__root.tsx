@@ -8,7 +8,8 @@ export const Route = createRootRoute({
     meta: [
       { charSet: "utf-8" },
       { name: "viewport", content: "width=device-width, initial-scale=1" },
-      { title: "Client" },
+      { title: "Client · learn-monorepo" },
+      { name: "description", content: "A live view of every item in the collection." },
     ],
     links: [{ rel: "stylesheet", href: css }],
   }),
@@ -23,7 +24,7 @@ function RootDocument({ children }: { children: ReactNode }) {
         <HeadContent />
       </head>
       <body>
-        <main>{children}</main>
+        {children}
         <Scripts />
       </body>
     </html>
