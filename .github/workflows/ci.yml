@@ -47,9 +47,40 @@ jobs:
       - run: bun run test
       - run: bun run build
 
+  # Decide which images to rebuild, so a web-only change doesn't republish (and make
+  # What's Up Docker restart) the api and admin containers. Rules: .github/scripts/changed-apps.sh
+  changes:
+    name: Detect changed apps
+    runs-on: ubuntu-latest
+    outputs:
+      apps: ${{ steps.detect.outputs.apps }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+      - id: detect
+        env:
+          EVENT: ${{ github.event_name }}
+          REF_TYPE: ${{ github.ref_type }}
+          PUSH_BEFORE: ${{ github.event.before }}
+          PR_BASE: ${{ github.event.pull_request.base.sha }}
+          PR_HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          if [[ "$EVENT" == "workflow_dispatch" || "$REF_TYPE" == "tag" ]]; then
+            apps='["api","web","admin"]'   # manual runs and releases build everything
+          elif [[ "$EVENT" == "pull_request" ]]; then
+            apps=$(.github/scripts/changed-apps.sh "$PR_BASE" "$PR_HEAD")
+          else
+            apps=$(.github/scripts/changed-apps.sh "$PUSH_BEFORE" "$GITHUB_SHA")
+          fi
+          echo "apps=$apps" >> "$GITHUB_OUTPUT"
+          echo "### Images to build: \`$apps\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "Images to build: $apps"
+
   docker:
     name: Docker (${{ matrix.app }})
-    needs: check
+    needs: [check, changes]
+    if: needs.changes.outputs.apps != '[]'
     runs-on: ubuntu-latest
     permissions:
       contents: read
@@ -57,7 +88,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        app: [api, web, admin]
+        app: ${{ fromJSON(needs.changes.outputs.apps) }}
     steps:
       - uses: actions/checkout@v7
       - uses: docker/setup-buildx-action@v4
