@@ -1,0 +1,75 @@
+# Local:  docker compose up -d --build
+# Server: IMAGE_REGISTRY=ghcr.io/<owner>/<repo> IMAGE_TAG=<sha|latest> docker compose pull && docker compose up -d
+name: monorepo-example
+
+x-app: &app
+  restart: unless-stopped
+  environment: &app-env
+    NODE_ENV: production
+    PORT: "3000"
+
+services:
+  postgres:
+    image: postgres:18-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-postgres}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:-postgres}
+      POSTGRES_DB: ${POSTGRES_DB:-app}
+    ports:
+      - "${POSTGRES_PORT:-5432}:5432"
+    volumes:
+      - pgdata:/var/lib/postgresql
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U $${POSTGRES_USER} -d $${POSTGRES_DB}"]
+      interval: 5s
+      timeout: 3s
+      retries: 10
+
+  api:
+    <<: *app
+    image: ${IMAGE_REGISTRY:-monorepo-example}/api:${IMAGE_TAG:-latest}
+    build:
+      context: .
+      dockerfile: apps/api/Dockerfile
+    environment:
+      <<: *app-env
+      DATABASE_URL: postgres://${POSTGRES_USER:-postgres}:${POSTGRES_PASSWORD:-postgres}@postgres:5432/${POSTGRES_DB:-app}
+    ports:
+      - "${API_PORT:-3000}:3000"
+    depends_on:
+      postgres:
+        condition: service_healthy
+
+  web:
+    <<: *app
+    image: ${IMAGE_REGISTRY:-monorepo-example}/web:${IMAGE_TAG:-latest}
+    build:
+      context: .
+      dockerfile: apps/web/Dockerfile
+    environment:
+      <<: *app-env
+      API_URL: http://api:3000
+    ports:
+      - "${WEB_PORT:-3001}:3000"
+    depends_on:
+      api:
+        condition: service_healthy
+
+  admin:
+    <<: *app
+    image: ${IMAGE_REGISTRY:-monorepo-example}/admin:${IMAGE_TAG:-latest}
+    build:
+      context: .
+      dockerfile: apps/admin/Dockerfile
+    environment:
+      <<: *app-env
+      API_URL: http://api:3000
+    ports:
+      - "${ADMIN_PORT:-3002}:3000"
+    depends_on:
+      api:
+        condition: service_healthy
+
+volumes:
+  pgdata:

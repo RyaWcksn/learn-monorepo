@@ -1,0 +1,13 @@
+{
+  "name": "@repo/shared",
+  "version": "0.0.0",
+  "private": true,
+  "type": "module",
+  "exports": {
+    ".": "./src/index.ts",
+    "./start-server": "./src/start-server.ts"
+  },
+  "scripts": {
+    "typecheck": "tsc --noEmit"
+  }
+}
